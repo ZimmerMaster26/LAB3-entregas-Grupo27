@@ -10,9 +10,9 @@
 
 ## Contenidos
 
-- `Lab 3A`: Laboratorio 3 - A. Entrada en contacto con el Lenguaje Ensamblador de la LC-3.
-- `Lab 3B`: Desarrollo conjunto con los demás grupos de un programa de cálculos matemáticos, a utilizarse como _benchmark_ para el Laboratorio 3 - B.
-- `benchmark`, `ISA-G27`, `simulador`: Desarrollo de un simulador funcional de una ISA basada en la LC-3, que pueda correr el _benchmark_ mencionado anteriormente.
+- `Lab 3A`: Laboratorio 3A. Formato de punto fijo (Formato Q), utilización de agentes de IA y entrada en contacto con el Lenguaje Ensamblador de la LC-3.
+- `Lab 3B`: Desarrollo conjunto con los demás grupos de un programa de cálculos matemáticos, a utilizarse como _benchmark_ para el Laboratorio 3B.
+- `benchmark`, `ISA-G27`, `simulador`: Desarrollo de una ISA basada en la LC-3, y de un simulador funcional en lenguaje de alto nivel que pueda correr el _benchmark_ mencionado anteriormente.
 
 ## Observaciones
 
