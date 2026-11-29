@@ -1,5 +1,7 @@
 ### LISTA DE TODO (DE ULTRA BAJA PRIORIDAD -hacer solo si sobra tiempo y tokens-)
 
+- [ ] ***(Dificultad: 1)*** Cambiar el modo en que funciona RTI y TRAP para que sea mas desacoplado, ya que esta implementado para que se maneje desde el simulador a través de una llamada a un método, pero se tendría que poner el comportamiento en la propia instrucción y no en el simulador.
+
 - [ ] ***(Dificultad: 1)*** Cambiar el modo de retorno desde llamadas al sistema *TRAP* para que no utilice R7 como si fuese una subrutina. En lugar de eso se podría guardar en la pila un dato extra que sea el PC de retorno.
 
 - [ ] ***(Dificultad: 2)*** Rehacer el sistema operativo, pero en vez de tener dos instrucciones especializadas del propio simulador, implementar interrupciones, tabla de interrupciones, controladores de interrupciones, memoria mapeada de dispositivos (KBSR, KBDR, DSR, DDR) (MCR tendrá de bit 15 al *clock enable*, que se pone en 0 al llamar a HALT, y de bit 14 tendrá a *wait for interrupt*, que detendrá el reloj hasta que ocurra una interrupción como cuando se pulsa una tecla, de esta forma GETC no necesitara hacer *bussy waiting*, sino que simplemente esperara la interrupción)
