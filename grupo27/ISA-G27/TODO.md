@@ -14,5 +14,8 @@
 
 - [ ] ***(Dificultad: 3)*** Ver de agregar la capacidad de cambiar comportamiento que tambien esta definido por la ISA pero no en las instrucciones, como por ejemplo, cantidad de registros (y formato de estos), cantidad de espacios de memoria (formato, tamaño y cantidad de estas), registros auxiliares (pc, condiciones, PSR, etc. ya sea mapeados en la propia memoria o como registros aparte). De esta manera el simulador podría ser un modulo que se adapte a cualquier ISA, e inclusive poderse elegir que ISA utilizar al ejecutar.
 
-- [ ] ***(Dificultad: 0)*** Cambiar / agregar DIVF *Division fraction* que devuelva parte fraccionaria de la division, en vez de MOD o de OR, ya que estas se usan muy ocasionalmente. Esto solucionaría todo los problemas de división en formato Q de 16 bits.
+- [ ] ***(Dificultad: 5)*** Revisar las instrucciones para ver de agregar DIVF *Division fraction* que devuelva parte fraccionaria de la division, en vez de MOD o de OR, ya que estas se usan muy ocasionalmente. Esto solucionaría todo los problemas de división en formato Q de 16 bits (Se tendría que cambiar la ISA-G27 y rehacer el *benchmark*).
 
+- [ ] ***(Dificultad: 5)*** Revisar las instrucciones de Memoria, ya que es posible que se pueda plantear de una mejor manera (en especial LDIB STIB que usan BPCoffset8 cuando no haría falta) (Se tendería que cambiar la ISA-G27 y rehacer el *benchmark*).
+
+- [ ] ***(Dificultad: 5)*** Revisar las instrucciones de Bitshift, ya que es posible eliminar las de overflow por que se puede conseguir fácilmente el mismo efecto al hacer bitshift al lado contrario con el complemento. (Se tendería que cambiar la ISA-G27 y rehacer el *benchmark*).

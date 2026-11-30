@@ -1,6 +1,6 @@
 
 
-def ext_signo(b, val):
+def sext(b, val):
     val = val & ((1 << b) - 1)
     return val - (1 << b) if val & (1 << b - 1) else val
 
@@ -10,11 +10,11 @@ def main():
     num_B = float(input("num_B > "))
 
     # num_A (float -> Q3.12)
-    num_A = ext_signo(16, round(num_A * 2**12))
+    num_A = sext(16, round(num_A * 2**12))
     print(f"Q12: {num_A = } ({num_A * 2**-12})")
 
     # num_B (float -> Q7.8)
-    num_B = ext_signo(16, round(num_B * 2**8))
+    num_B = sext(16, round(num_B * 2**8))
     print(f"Q8: {num_B = } ({num_B * 2**-8})")
 
     # num_A (Q3.12 -> Q7.8)
