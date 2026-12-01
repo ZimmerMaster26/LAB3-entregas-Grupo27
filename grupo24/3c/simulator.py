@@ -20,7 +20,9 @@ EXT_ORI16 = 0x09
 EXT_XORI16 = 0x0A
 EXT_CMP16 = 0x0B
 EXT_BR16 = 0x0C
-EXT_LENGTHS = frozenset(range(EXT_LI16, EXT_BR16 + 1))
+EXT_LEA16 = 0x0D
+EXT_ADDC = 0x0E
+EXT_LENGTHS = frozenset(range(EXT_LI16, EXT_ADDC + 1))
 
 
 class ExecutionError(Exception):
@@ -44,17 +46,32 @@ class Simulator:
         "LI16": 31, "MOVU": 31, "LDABS": 31, "STABS": 31, "ZEXT8": 31,
         "SEXT8": 31, "SHLV": 31, "ADDI16": 31, "SUBI16": 31,
         "ANDI16": 31, "ORI16": 31, "XORI16": 31, "CMP16": 31, "BR16": 31,
+        "LEA16": 31, "ADDC": 31,
     }
 
-    def __init__(self, memory=None, pc=None, input_chars=None, batch=False):
+    def __init__(self, memory=None, pc=None, input_chars=None, batch=False,
+                 legacy_ptr=False, system_addresses=None, pointer_addresses=None):
         self.memory = bytearray(memory if memory is not None else 65536)
         self.registers = [0] * 8
+        if legacy_ptr:
+            self.registers[6] = 0xFF00
         self.pc = pc if pc is not None else 0
         self.initial_pc = self.pc
         self.flags = {"N": False, "Z": True, "P": False, "C": False, "V": False}
         self.instructions = 0
         self.halted = False
         self.batch = batch
+        self.legacy_ptr = legacy_ptr
+        self.system_addresses = frozenset(system_addresses or ())
+        self.user_instructions = 0
+        self.system_instructions = 0
+        self.pointer_tags = [False] * 8
+        if legacy_ptr:
+            self.pointer_tags[6] = True
+        self.initial_pointer_cells = frozenset(pointer_addresses or ())
+        self.pointer_cells = set(self.initial_pointer_cells)
+        self.image_min = 0
+        self.image_max = 0
         self.input_chars = list(input_chars or [])
         self.occupied = set()
         self.peak_occupied = 0
@@ -119,6 +136,8 @@ class Simulator:
             self.memory[address] = value
         self.pc = origin
         self.initial_pc = origin
+        self.image_min = minimum
+        self.image_max = maximum
         self.occupied.update(memory)
         self.peak_occupied = len(self.occupied)
         self.written.update(memory)
@@ -168,6 +187,12 @@ class Simulator:
 
     def reset_counters(self):
         self.instructions = 0
+        self.user_instructions = 0
+        self.system_instructions = 0
+        self.pointer_tags = [False] * 8
+        if self.legacy_ptr:
+            self.pointer_tags[6] = True
+        self.pointer_cells = set(self.initial_pointer_cells)
         self.occupied.clear()
         self.peak_occupied = 0
         self.written.clear()
@@ -188,13 +213,13 @@ class Simulator:
         if code == 2:
             return self.flags["Z"]
         if code == 3:
-            return self.flags["N"] or self.flags["Z"]
+            return self.flags["Z"] or self.flags["P"]
         if code == 4:
             return self.flags["N"]
         if code == 5:
             return self.flags["N"] or self.flags["P"]
         if code == 6:
-            return self.flags["N"] or self.flags["Z"] or self.flags["P"]
+            return self.flags["N"] or self.flags["Z"]
         return True
 
     def execute(self, max_instructions=1000000):
@@ -216,6 +241,10 @@ class Simulator:
             extension = memory[current_pc + 2] | (memory[current_pc + 3] << 8) if length == 4 else None
             self.pc = (current_pc + length) & 0xffff
             self.instructions += 1
+            if current_pc in self.system_addresses:
+                self.system_instructions += 1
+            else:
+                self.user_instructions += 1
             self.execute_instruction(ir, current_pc, extension)
         return self.registers[:], self.instructions
 
@@ -243,28 +272,39 @@ class Simulator:
 
         if opcode in (0, 1, 2, 3, 4) and immediate_mode:
             left = self.registers[rd]
+            delta = imm7_signed
+            if self.legacy_ptr and self.pointer_tags[rd] and opcode in (0, 1):
+                delta *= 2
             if opcode == 0:
-                result = left + imm7_signed
-                self.flags["C"] = left + imm7_signed > 0xffff
-                signed_result = SIGN16[left] + imm7_signed
+                result = left + delta
+                self.flags["C"] = left + delta > 0xffff
+                signed_result = SIGN16[left] + delta
                 self.flags["V"] = signed_result < -32768 or signed_result > 32767
             elif opcode == 1:
-                result = left - imm7_signed
-                self.flags["C"] = (left & 0xffff) >= (imm7_signed & 0xffff)
-                signed_result = SIGN16[left] - imm7_signed
+                result = left - delta
+                self.flags["C"] = (left & 0xffff) >= (delta & 0xffff)
+                signed_result = SIGN16[left] - delta
                 self.flags["V"] = signed_result < -32768 or signed_result > 32767
             elif opcode == 2:
                 result = left & imm7
+                self.pointer_tags[rd] = False
             elif opcode == 3:
                 result = left | imm7
+                self.pointer_tags[rd] = False
             else:
                 result = left ^ imm7
+                self.pointer_tags[rd] = False
             self.registers[rd] = result & 0xffff
             self.set_result_flags(result)
 
         elif opcode in (0, 1, 2, 3, 4):
             left = self.registers[rs1]
             right = self.registers[rs2]
+            right_operand = right
+            if (self.legacy_ptr and opcode in (0, 1) and self.pointer_tags[rd]
+                    and rs1 == rd and not self.pointer_tags[rs2]):
+                right_operand = (right * 2) & 0xffff
+            right = right_operand
             if opcode == 0:
                 result = left + right
                 self.flags["C"] = result > 0xffff
@@ -283,6 +323,14 @@ class Simulator:
                 result = left | right
             else:
                 result = left ^ right
+            if self.legacy_ptr:
+                if opcode in (0, 1):
+                    self.pointer_tags[rd] = (self.pointer_tags[rs1] or
+                                             self.pointer_tags[rs2])
+                elif opcode == 3 and rs1 == rs2:
+                    self.pointer_tags[rd] = self.pointer_tags[rs1]
+                else:
+                    self.pointer_tags[rd] = False
             self.registers[rd] = result & 0xffff
             self.set_result_flags(result)
 
@@ -372,7 +420,10 @@ class Simulator:
                 self.registers[rt] = self.read_byte(address) << 8
                 self.set_result_flags(self.registers[rt])
             elif opcode == 18:
-                self.registers[rt] = self.read_word(address)
+                value = self.read_word(address)
+                self.registers[rt] = value
+                if self.legacy_ptr:
+                    self.pointer_tags[rt] = address in self.pointer_cells
                 self.set_result_flags(self.registers[rt])
             elif opcode == 19:
                 self.write_byte(address, self.registers[rt] & 0xff)
@@ -380,6 +431,11 @@ class Simulator:
                 self.write_byte(address, (self.registers[rt] >> 8) & 0xff)
             else:
                 self.write_word(address, self.registers[rt])
+                if self.legacy_ptr:
+                    if self.pointer_tags[rt]:
+                        self.pointer_cells.add(address)
+                    else:
+                        self.pointer_cells.discard(address)
 
         elif opcode == 22:
             code = (ir >> 8) & 7
@@ -486,18 +542,39 @@ class Simulator:
             func = ir & 0xff
             if func not in EXT_LENGTHS or extension is None:
                 raise ExecutionError("opcode RESERVED ejecutado")
-            if func in (EXT_LI16, EXT_LDABS):
+            if func in (EXT_LI16, EXT_LDABS, EXT_LEA16):
                 if func == EXT_LI16:
                     value = extension
+                    pointer = False
+                elif func == EXT_LEA16:
+                    value = extension
+                    pointer = True
                 else:
                     address = extension
                     if address & 1:
                         raise AlignmentError(f"carga de palabra en direccion impar: 0x{address:04X}")
                     value = self.read_word(address)
+                    pointer = address in self.pointer_cells
                 self.registers[rd] = value & 0xffff
+                if self.legacy_ptr:
+                    self.pointer_tags[rd] = pointer
+                self.set_result_flags(self.registers[rd])
+            elif func == EXT_ADDC:
+                rs1 = extension & 7
+                rs2 = (extension >> 3) & 7
+                carry_in = self.registers[2] & 1
+                total = (self.registers[rs1] & 0xffff) + \
+                        (self.registers[rs2] & 0xffff) + carry_in
+                self.registers[2] = 1 if total > 0xffff else 0
+                self.registers[rd] = total & 0xffff
                 self.set_result_flags(self.registers[rd])
             elif func == EXT_STABS:
                 self.write_word(extension, self.registers[rd])
+                if self.legacy_ptr:
+                    if self.pointer_tags[rd]:
+                        self.pointer_cells.add(extension)
+                    else:
+                        self.pointer_cells.discard(extension)
             elif func in (EXT_ZEXT8, EXT_SEXT8):
                 rs = (extension >> 13) & 7
                 if func == EXT_ZEXT8:
@@ -583,9 +660,12 @@ def main(argv=None):
     parser.add_argument("--max-instructions", type=int, default=1000000)
     parser.add_argument("--results", nargs=2, metavar=("BASE", "COUNT"))
     parser.add_argument("--reset-counters", action="store_true")
+    parser.add_argument("--legacy-ptr", action="store_true",
+                        help="normaliza punteros de palabras LC-3 heredados a direcciones de bytes pares")
     args = parser.parse_args(argv)
 
-    simulator = Simulator(batch=args.batch, input_chars=list(args.input))
+    simulator = Simulator(batch=args.batch, input_chars=list(args.input),
+                          legacy_ptr=args.legacy_ptr)
     try:
         if args.reset_counters:
             simulator.reset_counters()
@@ -602,6 +682,9 @@ def main(argv=None):
         print("HALT")
         print("PC:", f"0x{simulator.pc:04X}")
         print("Instrucciones:", instructions)
+        if simulator.system_addresses:
+            print("Instrucciones de usuario:", simulator.user_instructions)
+            print("Instrucciones de SO:", simulator.system_instructions)
         print("Bytes de imagen (con cabecera):", size + 2)
         print("Memoria ocupada por codigo:", simulator.code_bytes)
         print("Memoria de datos escrita:", len(simulator.written - set(range(origin, origin + size))))

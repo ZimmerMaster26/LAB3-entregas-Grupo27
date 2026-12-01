@@ -94,7 +94,7 @@ Si una sintaxis no puede representarse en 16 bits, el ensamblador debe rechazarl
 | 11100 | SIGN | RR | Extension de signo de 8 bits |
 | 11101 | SE | RI/RR | Limita o convierte un entero en base fija |
 | 11110 | TEST | RR / RI | Solo actualiza flags sin escribir |
-| 11111 | EXT | EXT | Prefijo de instrucciones de 4 bytes: LI16, MOVU, LDABS, STABS, ZEXT8, SEXT8, SHLV, ADDI16, SUBI16, ANDI16, ORI16, XORI16, CMP16, BR16 |
+| 11111 | EXT | EXT | Prefijo de instrucciones de 4 bytes: LI16, MOVU, LDABS, STABS, ZEXT8, SEXT8, SHLV, ADDI16, SUBI16, ANDI16, ORI16, XORI16, CMP16, BR16, LEA16, ADDC |
 
 ## 6. Semantica exacta
 
@@ -252,6 +252,8 @@ palabra 1: payload de 16 bits
 | 0x0A | `XORI16` | `Rd, imm16` | `Rd <- Rd XOR imm16`; actualiza N/Z/P |
 | 0x0B | `CMP16` | `Rd, imm16` | compara `Rd - imm16` sin escribir |
 | 0x0C | `BR16` | `label` | salto incondicional absoluto a `label` |
+| 0x0D | `LEA16` | `Rd, addr16` | `Rd <- addr16` y marca `Rd` como puntero en modo legacy |
+| 0x0E | `ADDC` | `Rd, Rs1, Rs2` | `Rd <- Rs1 + Rs2 + (R2 & 1)`; `R2 <- carry_out`; actualiza N/Z/P |
 
 Compatibilidad y alias:
 

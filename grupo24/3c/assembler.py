@@ -18,22 +18,28 @@ OPCODES = {
     "LI16": 31, "MOVU": 31, "LDABS": 31, "STABS": 31, "ZEXT8": 31,
     "SEXT8": 31, "SHLV": 31, "ADDI16": 31, "SUBI16": 31, "ANDI16": 31,
     "ORI16": 31, "XORI16": 31, "CMP16": 31, "BR16": 31,
+    "LEA16": 31, "ADDC": 31,
 }
 
 EXT_OPCODES = {
     "LI16": 0x00, "MOVU": 0x00, "LDABS": 0x01, "STABS": 0x02,
     "ZEXT8": 0x03, "SEXT8": 0x04, "SHLV": 0x05, "ADDI16": 0x06,
     "SUBI16": 0x07, "ANDI16": 0x08, "ORI16": 0x09, "XORI16": 0x0A,
-    "CMP16": 0x0B, "BR16": 0x0C,
+    "CMP16": 0x0B, "BR16": 0x0C, "LEA16": 0x0D, "ADDC": 0x0E,
 }
 
 EXT_IMMEDIATE = {
     "LI16", "MOVU", "LDABS", "STABS", "ADDI16", "SUBI16",
-    "ANDI16", "ORI16", "XORI16", "CMP16", "BR16",
+    "ANDI16", "ORI16", "XORI16", "CMP16", "BR16", "LEA16",
 }
 
 DEFAULT_ORIGIN = 0x3000
 
+LEGACY_TRAPS = {"GETC": 0x20, "OUT": 0x21, "PUTS": 0x22}
+LEGACY_MEMORY = {"LD", "ST", "LDR", "STR", "LEA"}
+COMPAT_OPCODES = set(LEGACY_TRAPS) | LEGACY_MEMORY
+SCRATCH_R6 = 0xFFF0
+SCRATCH_VALUE = 0xFFF2
 
 class AssemblyError(Exception):
     pass
@@ -112,31 +118,97 @@ def split_operands(text: str):
     return tuple(item.strip() for item in text.split(',')) if ',' in text else tuple(text.split())
 
 
+def _expression_tokens(value: str, symbols: dict):
+    tokens = []
+    position = 0
+    while position < len(value):
+        char = value[position]
+        if char.isspace():
+            position += 1
+            continue
+        if char in "+-*/()":
+            tokens.append(char)
+            position += 1
+            continue
+        match = re.match(r"[+-]?#?0[xX][0-9A-Fa-f]+|[+-]?#?[xX][0-9A-Fa-f]+|[+-]?#?-?[0-9]+", value[position:])
+        if match:
+            tokens.append(("number", match.group()))
+            position += len(match.group())
+            continue
+        match = re.match(r"[A-Za-z_][\w]*(?:-[A-Za-z_]\w*)*", value[position:])
+        if not match:
+            raise AssemblyError("simbolo o expresion no definida: " + value)
+        name = match.group()
+        while name not in symbols and "-" in name:
+            name = name.rsplit("-", 1)[0]
+        tokens.append(("symbol", name))
+        position += len(name)
+    return tokens
+
+
 def expression(value: str, symbols: dict, origin: int) -> int:
-    value = value.strip()
-    if value in symbols:
-        return symbols[value]
-    if re.fullmatch(r"[+-]?#?0?x[0-9A-Fa-f]+", value, re.I) or re.fullmatch(r"[+-]?#?x[0-9A-Fa-f]+", value, re.I):
-        return parse_int(value)
-    if re.fullmatch(r"[+-]?#?-?[0-9]+", value):
-        return parse_int(value)
-    match = re.fullmatch(r"([A-Za-z_][\w]*)-([A-Za-z_][\w]*)", value)
-    if match:
-        left, right = match.groups()
-        if left in symbols and right in symbols:
-            return symbols[right] - symbols[left]
-    match = re.fullmatch(r"([A-Za-z_][\w]*)\s*([+-])\s*(.+)", value)
-    if match:
-        name, op, rest = match.groups()
-        if name in symbols:
-            adjustment = expression(rest, symbols, origin)
-            return symbols[name] + adjustment if op == '+' else symbols[name] - adjustment
-    raise AssemblyError("simbolo o expresion no definida: " + value)
+    tokens = _expression_tokens(value.strip(), symbols)
+    position = 0
+
+    def primary():
+        nonlocal position
+        if position >= len(tokens):
+            raise AssemblyError("expresion incompleta: " + value)
+        token = tokens[position]
+        position += 1
+        if token == "(":
+            result = additive()
+            if position >= len(tokens) or tokens[position] != ")":
+                raise AssemblyError("parentesis sin cerrar: " + value)
+            position += 1
+            return result
+        if token in ("+", "-"):
+            operand = primary()
+            return operand if token == "+" else -operand
+        if isinstance(token, tuple):
+            kind, text = token
+            if kind == "number":
+                return parse_int(text)
+            if text not in symbols:
+                raise AssemblyError("simbolo o expresion no definida: " + text)
+            return symbols[text]
+        raise AssemblyError("simbolo o expresion no definida: " + value)
+
+    def multiplicative():
+        nonlocal position
+        result = primary()
+        while position < len(tokens) and tokens[position] in ("*", "/"):
+            operator = tokens[position]
+            position += 1
+            right = primary()
+            if operator == "*":
+                result *= right
+            else:
+                if right == 0:
+                    raise AssemblyError("division por cero en expresion: " + value)
+                result = int(result / right)
+        return result
+
+    def additive():
+        nonlocal position
+        result = multiplicative()
+        while position < len(tokens) and tokens[position] in ("+", "-"):
+            operator = tokens[position]
+            position += 1
+            right = multiplicative()
+            result = result + right if operator == "+" else result - right
+        return result
+
+    result = additive()
+    if position != len(tokens):
+        raise AssemblyError("simbolo o expresion no definida: " + value)
+    return result
 
 
 class Assembler:
-    def __init__(self, peephole=False):
+    def __init__(self, peephole=False, integrate=False):
         self.peephole = peephole
+        self.integrate = integrate
         self.code_addresses = set()
         self.symbols = {}
         self.externals = set()
@@ -146,27 +218,248 @@ class Assembler:
         self.origins = []
         self.lines = []
         self.undefined = []
+        self.module_symbols = {}
+        self.module_origins = {}
+        self.external_declarations = []
+        self.qualified_symbols = {}
+        self.long_jsr = set()
+        self.pointer_words = set()
+        self.current_path = None
+        self.module_order = []
 
-    def _instruction_size(self, mnemonic):
-        return 4 if mnemonic.upper() in EXT_OPCODES else 2
+    @staticmethod
+    def _is_mnemonic(head):
+        return head.upper() in OPCODES or head.upper() in BR_MNEMONICS or head.upper() in COMPAT_OPCODES
 
-    def assemble(self, paths):
+    @staticmethod
+    def _parse_external(declaration):
+        declaration = strip_comment(declaration).strip()
+        if "-" in declaration:
+            module, symbol = declaration.rsplit("-", 1)
+            return module.strip(), symbol.strip()
+        return None, declaration
+
+    @staticmethod
+    def _module_key(name):
+        key = re.sub(r"^g\d+_", "", name.strip(), flags=re.I).lower()
+        return re.sub(r"[^a-z0-9_]", "", key)
+
+    def _instruction_size(self, mnemonic, operands="", path=None, number=None):
+        mn = mnemonic.upper()
+        if mn in EXT_OPCODES or mn in ("LD", "ST", "LEA"):
+            return 4
+        if mn in LEGACY_TRAPS:
+            return 2
+        if mn in ("LDR", "STR"):
+            args = split_operands(operands)
+            if len(args) == 3:
+                try:
+                    offset = parse_int(args[2])
+                except AssemblyError:
+                    offset = 0
+                if offset < -16 or offset > 15:
+                    return 18
+                if offset * 2 < -16 or offset * 2 > 15:
+                    return 18
+        if self.integrate and mn in BR_MNEMONICS:
+            condition = {"BR": 7, "BRP": 1, "BRZ": 2, "BRNZ": 6,
+                         "BRN": 4, "BRNP": 5, "BRNZP": 7, "BRZP": 3}[mn]
+            return 4 if condition in (6, 7) else 6
+        if mn == "JSR" and self.integrate:
+            return 6
+        if mn in ('ADD','SUB','AND','OR','XOR','CMP','SHL','SHR','ASR'):
+            args = split_operands(operands)
+            if len(args) == 3 and re.fullmatch(r"R[0-7]", args[0], re.I) \
+                    and re.fullmatch(r"R[0-7]", args[1], re.I) \
+                    and args[0].upper() != args[1].upper() \
+                    and not args[2].upper().startswith('R'):
+                return 4
+        return 2
+
+    def assemble(self, paths, integrate=None):
         modules = []
         for path in paths:
-            modules.append((Path(path), Path(path).read_text(encoding="utf-8-sig")))
+            path = Path(path).resolve()
+            modules.append((path, path.read_text(encoding="utf-8-sig")))
+        if integrate is None:
+            integrate = self.integrate
+        if integrate:
+            modules = self._resolve_modules(modules)
+            self.module_origins = self._assign_origins(modules)
+        else:
+            self.module_origins = {}
+        self.module_order = [path for path, _ in modules]
+        self.module_symbols = {path: {} for path, _ in modules}
+        self.external_declarations = self._scan_externals(modules)
+        for module, symbol in self.external_declarations:
+            if symbol:
+                self.externals.add(symbol)
         self._first_pass(modules)
-        missing_globals = sorted(name for name in self.globals if name not in self.symbols)
-        if missing_globals:
+        self._build_global_symbols()
+        defined_names = set()
+        for symbols in self.module_symbols.values():
+            defined_names.update(symbols)
+        missing_globals = sorted(name for name in self.globals if name not in defined_names)
+        if missing_globals and not self.integrate:
             raise AssemblyError("simbolos .GLOBAL no definidos: " + ", ".join(missing_globals))
         self._second_pass(modules)
         if self.peephole:
             self._apply_peephole()
         if self.undefined:
-            raise AssemblyError("simbolos externos no resueltos: " + ", ".join(sorted(set(self.undefined))))
+            raise AssemblyError(
+                "simbolos externos no resueltos: " + ", ".join(sorted(set(self.undefined)))
+                + " (use --integrate para enlazar los modulos de lib/)")
         return self.memory
+
+    def _scan_externals(self, modules):
+        declarations = []
+        for path, text in modules:
+            for raw in text.splitlines():
+                line = strip_comment(raw)
+                if not line:
+                    continue
+                parts = line.split(None, 1)
+                if parts[0].upper() == ".EXTERNAL":
+                    module, symbol = self._parse_external(parts[1] if len(parts) > 1 else "")
+                    if symbol:
+                        declarations.append((module, symbol))
+        return declarations
+
+    def _candidate_files(self):
+        candidates = []
+        for directory in (Path(__file__).resolve().parent / "lib",
+                          Path(__file__).resolve().parent / "benchmark",
+                          Path(__file__).resolve().parent):
+            if directory.exists():
+                candidates.extend(directory.glob("*.asm"))
+        return candidates
+
+    def _resolve_modules(self, modules):
+        known = {path.resolve() for path, _ in modules}
+        index = {}
+        for candidate in self._candidate_files():
+            index.setdefault(self._module_key(candidate.stem), []).append(candidate.resolve())
+        pending = list(modules)
+        while pending:
+            path, text = pending.pop(0)
+            for module_name, _symbol in self._scan_externals([(path, text)]):
+                if not module_name:
+                    continue
+                candidates = index.get(self._module_key(module_name), [])
+                if not candidates:
+                    continue
+                target = candidates[0]
+                if target in known:
+                    continue
+                known.add(target)
+                module = (target, target.read_text(encoding="utf-8-sig"))
+                modules.append(module)
+                pending.append(module)
+        return modules
+
+    def _sizing_pass(self, modules):
+        sizes = {}
+        for path, text in modules:
+            lc = 0
+            for raw in text.splitlines():
+                line = strip_comment(raw)
+                if not line:
+                    continue
+                head = line.split(None, 1)[0].upper()
+                if head == ".END":
+                    break
+                if head in (".ORIG", ".GLOBAL", ".EXTERNAL"):
+                    continue
+                if head == ".ALIGN2":
+                    if lc & 1:
+                        lc += 1
+                    continue
+                _label, remaining = self._split_label(line, path, 0)
+                if not remaining:
+                    continue
+                instruction = remaining.split(None, 1)
+                mnemonic = instruction[0].upper()
+                operand = instruction[1].strip() if len(instruction) > 1 else ""
+                if mnemonic == ".FILL":
+                    lc += 2
+                elif mnemonic == ".BLKW":
+                    count = 0
+                    try:
+                        count = parse_int(operand)
+                    except AssemblyError:
+                        pass
+                    lc += 2 * count
+                elif mnemonic == ".BYTE":
+                    lc += 1
+                    if lc & 1:
+                        lc += 1
+                elif mnemonic == ".STRINGZ":
+                    try:
+                        value = shlex.split(operand)[0]
+                    except Exception:
+                        value = ""
+                    lc += len(value.encode("utf-8")) + 1
+                    if lc & 1:
+                        lc += 1
+                elif mnemonic.startswith("."):
+                    continue
+                else:
+                    if lc & 1:
+                        lc += 1
+                    lc += self._instruction_size(mnemonic, operand, path, 0)
+            sizes[path] = lc
+        return sizes
+
+    def _assign_origins(self, modules):
+        sizes = self._sizing_pass(modules)
+        origins = {}
+        main = modules[0][0]
+        origins[main] = DEFAULT_ORIGIN
+        base = 0x4000
+        for path, _text in modules[1:]:
+            origins[path] = base
+            base += sizes[path] + 32
+            if base & 1:
+                base += 1
+            if base >= 0xF000:
+                raise AssemblyError("memoria insuficiente para enlazar la calculadora integrada")
+        return origins
+
+    def _set_symbols(self, path):
+        local = self.module_symbols.get(path, {})
+        merged = dict(self.symbols)
+        merged.update(local)
+        for (module, symbol), address in self.qualified_symbols.items():
+            merged[f"{module}-{symbol}"] = address
+            merged[f"{module}::{symbol}"] = address
+        self.symbols = merged
+
+    def _split_label(self, line, path=None, number=None):
+        parts = line.split(None, 1)
+        head = parts[0]
+        tail = parts[1].strip() if len(parts) > 1 else ""
+        if head.startswith('.'):
+            return None, line
+        first = tail.split(None, 1)[0].upper() if tail else ""
+        always_instruction = BR_MNEMONICS | {
+            'JSR', 'JSRR', 'JMP', 'RET', 'TRAP', 'GETC', 'OUT', 'PUTS',
+            'LD', 'ST', 'LDR', 'STR', 'LEA',
+        }
+        is_label = (not self._is_mnemonic(head)) or (
+            first and self._is_mnemonic(first) and head.upper() not in always_instruction
+        )
+        if not is_label:
+            return None, line
+        label = head.rstrip(':')
+        if not re.match(r"^[A-Za-z_][\w]*$", label):
+            location = f"{path}:{number}: " if path else ""
+            raise AssemblyError(location + "etiqueta invalida: " + head)
+        return label, tail
 
     def _first_pass(self, modules):
         for path, text in modules:
+            self.current_path = path
+            self._set_symbols(path)
             lc = None
             module_origin = None
             for number, raw in enumerate(text.splitlines(), 1):
@@ -177,17 +470,19 @@ class Assembler:
                 head = parts[0]
                 tail = parts[1].strip() if len(parts) > 1 else ""
                 if head.upper() == ".ORIG":
-                    lc = parse_int(tail)
+                    lc = self.module_origins.get(path, parse_int(tail))
                     module_origin = lc
                     if lc & 1:
                         raise AssemblyError(f"{path}:{number}: .ORIG debe ser par")
-                    self.origins.append(lc)
+                    if lc not in self.origins:
+                        self.origins.append(lc)
                     continue
                 if head.upper() == ".END":
                     break
                 if lc is None:
-                    lc = DEFAULT_ORIGIN
-                    self.origins.append(lc)
+                    lc = self.module_origins.get(path, DEFAULT_ORIGIN)
+                    if lc not in self.origins:
+                        self.origins.append(lc)
 
                 if head.upper() == ".GLOBAL":
                     declaration = tail.strip()
@@ -197,39 +492,17 @@ class Assembler:
                                 self.globals.add(exported_name)
                     continue
                 if head.upper() == ".EXTERNAL":
-                    declaration = tail.strip()
-                    if '-' in declaration:
-                        external_name = declaration.rsplit('-', 1)[1]
-                    else:
-                        external_name = declaration
-                    self.externals.add(external_name)
+                    module, external_name = self._parse_external(tail)
+                    if external_name:
+                        self.externals.add(external_name)
                     continue
 
-                label = None
-                remaining = line
-                if not head.startswith('.'):
-                    if not re.match(r"^[A-Za-z_][\w]*", head):
-                        raise AssemblyError(f"{path}:{number}: etiqueta invalida")
-                    if len(parts) == 1:
-                        if head.upper() not in OPCODES and head.upper() not in BR_MNEMONICS:
-                            label = head
-                            remaining = ""
-                        else:
-                            remaining = line
-                    elif head.upper() not in OPCODES and head.upper() not in BR_MNEMONICS:
-                        label = head
-                        remaining = tail
-                        if remaining:
-                            first = remaining.split(None, 1)[0].upper()
-                            if first.startswith('.'):
-                                pass
-                    else:
-                        label = None
-                        remaining = line
+                label, remaining = self._split_label(line, path, number)
 
                 if label:
-                    if label in self.symbols:
+                    if label in self.module_symbols[path]:
                         raise AssemblyError(f"{path}:{number}: simbolo duplicado: {label}")
+                    self.module_symbols[path][label] = lc
                     self.symbols[label] = lc
 
                 if not remaining:
@@ -269,10 +542,64 @@ class Assembler:
                 else:
                     if lc & 1:
                         raise AssemblyError(f"{path}:{number}: instruccion en direccion impar")
-                    lc += self._instruction_size(mnemonic)
+                    lc += self._instruction_size(mnemonic, operand_text, path, number)
+
+    def _find_module_path(self, module_name, symbol):
+        key = self._module_key(module_name) if module_name else None
+        candidates = [path for path in self.module_order
+                      if key and self._module_key(path.stem) == key]
+        if not candidates and symbol:
+            candidates = [path for path in self.module_order
+                          if symbol in self.module_symbols.get(path, {})]
+        if not candidates and module_name:
+            candidates = [path for path in self.module_order
+                          if module_name in self.module_symbols.get(path, {})]
+        if len(candidates) == 1:
+            return candidates[0]
+        if candidates and symbol:
+            matching = [path for path in candidates if symbol in self.module_symbols.get(path, {})]
+            if len(matching) == 1:
+                return matching[0]
+        return candidates[0] if candidates else None
+
+    def _unresolved_name(self, operand):
+        text = operand.strip()
+        if text in self.externals and text not in self.symbols:
+            return text
+        for module, symbol in self.external_declarations:
+            if text == f"{module}-{symbol}" and text not in self.symbols:
+                return symbol
+            if text == symbol and symbol not in self.symbols:
+                return symbol
+        return None
+
+    def _build_global_symbols(self):
+        for path in self.module_order:
+            for name, address in self.module_symbols.get(path, {}).items():
+                if name not in self.symbols:
+                    self.symbols[name] = address
+        for module, symbol in self.external_declarations:
+            path = self._find_module_path(module, symbol)
+            if path is None or symbol not in self.module_symbols.get(path, {}):
+                continue
+            address = self.module_symbols[path][symbol]
+            self.globals.add(symbol)
+            self.symbols[symbol] = address
+            if module:
+                self.qualified_symbols[(module, symbol)] = address
+                self.qualified_symbols[(self._module_key(module), symbol)] = address
+                self.qualified_symbols[(path.stem, symbol)] = address
+        combined = {}
+        for path in self.module_order:
+            combined.update(self.module_symbols.get(path, {}))
+        combined.update({name: address for name, address in self.symbols.items()
+                         if isinstance(name, str) and name not in combined})
+        self.symbols = combined
 
     def _second_pass(self, modules):
         for path, text in modules:
+            self.current_path = path
+            self._set_symbols(path)
             lc = None
             for number, raw in enumerate(text.splitlines(), 1):
                 line = strip_comment(raw)
@@ -282,31 +609,20 @@ class Assembler:
                 head = parts[0]
                 tail = parts[1].strip() if len(parts) > 1 else ""
                 if head.upper() == '.ORIG':
-                    lc = parse_int(tail)
+                    lc = self.module_origins.get(path, parse_int(tail))
                     continue
                 if head.upper() == '.END':
                     break
                 if lc is None:
-                    lc = DEFAULT_ORIGIN
+                    lc = self.module_origins.get(path, DEFAULT_ORIGIN)
+                    if lc not in self.origins:
+                        self.origins.append(lc)
                 if head.upper() == '.EXTERNAL':
                     continue
                 if head.upper() == '.GLOBAL':
                     continue
 
-                label = None
-                remaining = line
-                if not head.startswith('.'):
-                    if len(parts) == 1:
-                        if head.upper() not in OPCODES and head.upper() not in BR_MNEMONICS:
-                            label = head
-                            remaining = ""
-                        else:
-                            remaining = line
-                    elif head.upper() in OPCODES or head.upper() in BR_MNEMONICS or head.upper().startswith('.'):
-                        remaining = line
-                    else:
-                        label = head
-                        remaining = tail
+                label, remaining = self._split_label(line, path, number)
 
                 if not remaining:
                     continue
@@ -315,12 +631,22 @@ class Assembler:
                 operand_text = instruction[1].strip() if len(instruction) > 1 else ""
 
                 if mnemonic == '.FILL':
-                    if operand_text in self.externals and operand_text not in self.symbols:
-                        self.undefined.append(operand_text)
-                        value = 0
-                    else:
+                    try:
+                        parse_int(operand_text)
+                        symbolic = False
+                    except AssemblyError:
+                        symbolic = True
+                    try:
                         value = expression(operand_text, self.symbols, lc)
+                    except AssemblyError as exc:
+                        unresolved = self._unresolved_name(operand_text)
+                        if unresolved is None:
+                            raise AssemblyError(f"{path}:{number}: {exc}") from exc
+                        self.undefined.append(unresolved)
+                        value = 0
                     self._store_word(lc, value & 0xffff)
+                    if symbolic:
+                        self.pointer_words.add(lc)
                     lc += 2
                 elif mnemonic == '.BLKW':
                     count = expression(operand_text, self.symbols, lc)
@@ -351,6 +677,7 @@ class Assembler:
                 elif mnemonic == '.ALIGN2':
                     if lc & 1:
                         self.paddings.append((lc, path, number))
+                        self._store_byte(lc, 0)
                         lc += 1
                 elif mnemonic.startswith('.'):
                     continue
@@ -433,6 +760,23 @@ class Assembler:
         self._store_byte(address, value & 0xff)
         self._store_byte(address + 1, (value >> 8) & 0xff)
 
+    @staticmethod
+    def _ext_first(func, rd=0):
+        return (OPCODES['RESERVED'] << 11) | (rd << 8) | func
+
+    def _wide_memory_words(self, mnemonic, rt, rb, offset):
+        if rt == 6 or rb == 6:
+            raise AssemblyError("formato de memoria ancho no admite R6 como operando")
+        memory_opcode = OPCODES['LOAD'] if mnemonic == 'LDR' else OPCODES['STORE']
+        return (
+            self._ext_first(EXT_OPCODES['STABS']), SCRATCH_R6,
+            self._encode_alu_immediate(OPCODES['AND'], 6, 'AND', 0),
+            (OPCODES['ADD'] << 11) | (6 << 8) | (6 << 5) | (rb << 2),
+            self._ext_first(EXT_OPCODES['ADDI16'], 6), offset & 0xffff,
+            (memory_opcode << 11) | (rt << 8) | (6 << 5),
+            self._ext_first(EXT_OPCODES['LDABS']), SCRATCH_R6,
+        )
+
     def _encode(self, mnemonic, operands, lc, path, number):
         mn = mnemonic.upper()
         args = split_operands(operands)
@@ -442,6 +786,31 @@ class Assembler:
             if args:
                 raise AssemblyError("HALT no acepta operandos")
             return (OPCODES['TRAP'] << 11)
+        if mn in LEGACY_TRAPS:
+            if args:
+                raise AssemblyError(f"{path}:{number}: {mn} no acepta operandos")
+            return (OPCODES['TRAP'] << 11) | LEGACY_TRAPS[mn]
+        if mn in ("LD", "ST", "LEA"):
+            if len(args) != 2:
+                raise AssemblyError(f"{path}:{number}: {mn} requiere registro y etiqueta")
+            rd = register(args[0])
+            target = expression(args[1], self.symbols, lc) & 0xffff
+            func = {'LD': 'LDABS', 'ST': 'STABS', 'LEA': 'LEA16'}[mn]
+            return (self._ext_first(EXT_OPCODES[func], rd), target)
+        if mn in ("LDR", "STR"):
+            if len(args) != 3:
+                raise AssemblyError(f"{path}:{number}: {mn} requiere tres operandos")
+            rt = register(args[0])
+            rb = register(args[1])
+            try:
+                offset = parse_int(args[2])
+            except AssemblyError:
+                offset = expression(args[2], self.symbols, lc)
+            offset *= 2
+            if offset < -16 or offset > 15:
+                return self._wide_memory_words(mn, rt, rb, offset)
+            opcode = OPCODES['LOAD'] if mn == 'LDR' else OPCODES['STORE']
+            return (opcode << 11) | (rt << 8) | (rb << 5) | (signed(offset, 5) & 31)
         if mn not in OPCODES:
             raise AssemblyError(f"{path}:{number}: mnemónico desconocido: {mnemonic}")
         opcode = OPCODES[mn]
@@ -460,9 +829,10 @@ class Assembler:
                     return (opcode << 11) | (rd << 8) | (rs1 << 5) | (rs2 << 2) | mode
                 if mn not in ('ADD','SUB','AND','OR','XOR','CMP','SHL','SHR','ASR'):
                     raise AssemblyError("inmediato no valido para " + mn)
-                if rs1 != rd:
-                    raise AssemblyError(f"{path}:{number}: formato RI requiere el mismo registro destino y origen")
                 value = expression(args[2], self.symbols, lc)
+                if rs1 != rd:
+                    copy = (OPCODES['OR'] << 11) | (rd << 8) | (rs1 << 5) | (rs1 << 2)
+                    return (copy, self._encode_alu_immediate(opcode, rd, mn, value))
                 return self._encode_alu_immediate(opcode, rd, mn, value)
             if len(args) == 2 and mn in ('ADD','SUB','AND','OR','XOR','CMP','SHL','SHR','ASR'):
                 rd = register(args[0])
@@ -541,9 +911,12 @@ class Assembler:
                 target = lc + 2
             else:
                 target = expression(args[0], self.symbols, lc)
-            offset = target - (lc + 2)
-            if offset & 1:
+            if target & 1:
                 raise AssemblyError("destino JSR impar")
+            if self.integrate:
+                return (self._ext_first(EXT_OPCODES['LI16'], 7), target & 0xffff,
+                        (opcode << 11) | (1 << 10) | (7 << 5))
+            offset = target - (lc + 2)
             if offset < -512 or offset > 511:
                 raise AssemblyError("desplazamiento JSR fuera de rango")
             return (opcode << 11) | (offset & 0x3ff)
@@ -566,6 +939,8 @@ class Assembler:
         first = (OPCODES[mnemonic] << 11) | func
         if mnemonic == 'BR16':
             expected = 1
+        elif mnemonic == 'ADDC':
+            expected = 3
         elif mnemonic in ('LI16', 'MOVU', 'LDABS', 'STABS', 'ADDI16', 'SUBI16',
                           'ANDI16', 'ORI16', 'XORI16', 'CMP16', 'ZEXT8', 'SEXT8'):
             expected = 2
@@ -575,6 +950,12 @@ class Assembler:
             raise AssemblyError("codificacion EXT no implementada: " + mnemonic)
         if len(args) != expected:
             raise AssemblyError(f"{path}:{number}: {mnemonic} requiere {expected} operando(s)")
+
+        if mnemonic == 'ADDC':
+            rd = register(args[0])
+            rs1 = register(args[1])
+            rs2 = register(args[2])
+            return (first | (rd << 8), rs1 | (rs2 << 3))
 
         if mnemonic == 'BR16':
             target = expression(args[0], self.symbols, lc)
@@ -606,8 +987,8 @@ class Assembler:
 
     def _encode_br(self, mnemonic, operands, lc):
         condition_codes = {
-            "BR": 7, "BRP": 1, "BRZ": 2, "BRNZ": 3, "BRN": 4,
-            "BRNP": 5, "BRNZP": 6, "BRZP": 6,
+            "BR": 7, "BRP": 1, "BRZ": 2, "BRNZ": 6, "BRN": 4,
+            "BRNP": 5, "BRNZP": 7, "BRZP": 3,
         }
         cond = condition_codes[mnemonic]
         args = split_operands(operands)
@@ -616,6 +997,12 @@ class Assembler:
         target = expression(args[0], self.symbols, lc)
         if target & 1:
             raise AssemblyError("destino BR impar")
+        if self.integrate:
+            br16 = self._ext_first(EXT_OPCODES['BR16'])
+            if cond in (6, 7):
+                return (br16, target & 0xffff)
+            skip = (OPCODES['BR'] << 11) | ((cond ^ 7) << 8) | 4
+            return (skip, br16, target & 0xffff)
         offset = target - (lc + 2)
         if offset < -128 or offset > 127:
             raise AssemblyError("desplazamiento BR fuera de rango")
@@ -649,8 +1036,10 @@ def main(argv=None):
     parser.add_argument('-o', '--output', default='program.hex', help='archivo de salida')
     parser.add_argument('--format', choices=('hex','bin','dec'), default='hex')
     parser.add_argument('--peephole', action='store_true', help='fusiona MOV+SHL en LI16')
+    parser.add_argument('--integrate', action='store_true',
+                        help='resuelve .EXTERNAL buscando modulos en lib/ y los enlaza automaticamente')
     args = parser.parse_args(argv)
-    assembler = Assembler(peephole=args.peephole)
+    assembler = Assembler(peephole=args.peephole, integrate=args.integrate)
     try:
         memory = assembler.assemble(args.sources)
         if not assembler.origins:

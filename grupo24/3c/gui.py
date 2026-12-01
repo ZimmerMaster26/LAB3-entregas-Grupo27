@@ -13,6 +13,7 @@ from tkinter import filedialog, messagebox, ttk
 from tkinter import font as tkfont
 
 import benchmark_metrics
+import integrated_benchmark
 import real_benchmark
 import scientific_closure
 from assembler import Assembler, AssemblyError, write_output
@@ -708,6 +709,8 @@ class Lab3GUI(tk.Tk):
                                    primary=True).pack(side="left", padx=3)
         self._create_action_button(actions, "Migrados 7",
                                    self.run_migrated_benchmarks).pack(side="left", padx=3)
+        self._create_action_button(actions, "Integrado",
+                                   self.run_integrated_benchmark).pack(side="left", padx=3)
         self._create_action_button(actions, "Cierre", self.run_scientific_closure).pack(
             side="left", padx=3)
 
@@ -903,7 +906,16 @@ class Lab3GUI(tk.Tk):
         try:
             self.clear_console()
             assembler = Assembler()
-            memory = assembler.assemble([self.source_path])
+            try:
+                memory = assembler.assemble([self.source_path])
+            except AssemblyError as exc:
+                if "simbolos externos no resueltos" not in str(exc):
+                    raise
+                self.append_console(
+                    "Símbolos externos detectados: reintentando con enlace integrado…", "info")
+                integrated = Assembler(integrate=True)
+                memory = integrated.assemble([self.source_path])
+                assembler = integrated
             if not assembler.origins:
                 raise AssemblyError("no se encontró .ORIG")
             origin = assembler.origins[0]
@@ -912,6 +924,14 @@ class Lab3GUI(tk.Tk):
             self.image_path = output
             self.append_console("Ensamblado correctamente: %s" % output.name, "success")
             self.append_console("Origen: 0x%04X" % origin, "info")
+            if assembler.integrate:
+                entry = self.register_entries.get(6)
+                if entry is not None:
+                    entry.delete(0, "end")
+                    entry.insert(0, "0xFF00")
+                self.append_console("Enlace integrado: %d módulos" % len(assembler.module_order), "info")
+                for path in assembler.module_order:
+                    self.append_console("  · %s" % path.name, "info")
             self.append_console("Código y datos: %d bytes" % len(memory))
             for address, path, line in assembler.paddings:
                 self.append_console("Alineación: padding en 0x%04X (%s:%d)" %
@@ -933,14 +953,25 @@ class Lab3GUI(tk.Tk):
             if assembled is None:
                 return
             assembler, memory, origin = assembled
+            integrated = bool(assembler.integrate)
             self.set_status("Ejecutando…", "working")
             input_text = self.input_var.get().strip()
-            simulator = Simulator(batch=True, input_chars=list(input_text) if input_text else [])
+            simulator = Simulator(
+                batch=True,
+                input_chars=list(input_text) if input_text else [],
+                legacy_ptr=integrated,
+                pointer_addresses=assembler.pointer_words if integrated else (),
+                system_addresses=(integrated_benchmark._system_addresses(assembler)
+                                  if integrated else ()),
+            )
             simulator.load_memory(memory, origin)
 
             for index, entry in self.register_entries.items():
                 try:
-                    value = self.parse_register_value(entry.get())
+                    raw = entry.get().strip()
+                    if integrated and index == 6 and raw in ("", "0", "0x0", "0x0000"):
+                        continue
+                    value = self.parse_register_value(raw)
                     simulator.registers[index] = value
                 except ValueError as exc:
                     messagebox.showerror("Error de valor de registro", "Registro R%d: %s" % (index, exc))
@@ -949,7 +980,7 @@ class Lab3GUI(tk.Tk):
             self.current_simulator = simulator
             program_output = io.StringIO()
             with contextlib.redirect_stdout(program_output):
-                simulator.execute(1000000)
+                simulator.execute(2000000)
 
             captured = program_output.getvalue()
             if captured:
@@ -1223,6 +1254,40 @@ class Lab3GUI(tk.Tk):
                 state,
             ), tags=(state.lower(),))
 
+    def run_integrated_benchmark(self):
+        if not self._begin_benchmark("Ejecutando programa integrado…"):
+            return
+        threading.Thread(target=self._integrated_benchmark_worker, daemon=True).start()
+
+    def _integrated_benchmark_worker(self):
+        try:
+            result = integrated_benchmark.run_integrated(max_instructions=2000000)
+            self.benchmark_queue.put((self._finish_integrated_benchmark, result, None))
+        except Exception as exc:
+            self.benchmark_queue.put((self._finish_integrated_benchmark, None, exc))
+
+    def _finish_integrated_benchmark(self, result, error):
+        self._end_benchmark()
+        if error is not None:
+            self.append_console("Error en benchmark integrado: %s" % error, "error")
+            self.benchmark_summary.configure(text="Error en benchmark integrado")
+            self.set_status("Error en benchmark integrado", "error")
+            messagebox.showerror("Benchmark integrado", str(error))
+            return
+        self._set_report_text(integrated_benchmark.format_report(result),
+                              "INTEGRATED_BENCHMARK.md (memoria)")
+        self.benchmark_summary.configure(
+            text="Integrado · %d instrucciones (%d usuario + %d SO) · reducción %.2f%%" %
+                 (result["total"], result["user"], result["system"],
+                  result["reduction_total"]))
+        self.append_console(
+            "Benchmark integrado: %d instrucciones (%d usuario + %d SO), reducción %.2f%%" %
+            (result["total"], result["user"], result["system"],
+             result["reduction_total"]),
+            "success" if result["total"] <= result["reference_total"] else "error")
+        self.set_status("Benchmark integrado completado",
+                        "success" if result["total"] <= result["reference_total"] else "error")
+
     def run_scientific_closure(self):
         if not self._begin_benchmark("Ejecutando cierre científico…"):
             return
@@ -1283,10 +1348,12 @@ class Lab3GUI(tk.Tk):
             closure_result = scientific_closure.run_closure(sources)
             with tempfile.TemporaryDirectory() as directory:
                 migrated_results = benchmark_metrics.run_all(directory)
+            integrated_result = integrated_benchmark.run_integrated(max_instructions=2000000)
             texts = {
                 "REAL_BENCHMARK.md": real_benchmark.format_report(real_result),
                 "SCIENTIFIC_CLOSURE.md": scientific_closure.format_report(closure_result),
                 "BENCHMARK_METRICS.md": benchmark_metrics.format_markdown(migrated_results),
+                "INTEGRATED_BENCHMARK.md": integrated_benchmark.format_report(integrated_result),
             }
             for name, text in texts.items():
                 (ROOT / name).write_text(text, encoding="utf-8")
@@ -1303,9 +1370,10 @@ class Lab3GUI(tk.Tk):
             messagebox.showerror("Reportes", str(error))
             return
         self._set_report_text(texts["SCIENTIFIC_CLOSURE.md"], "SCIENTIFIC_CLOSURE.md")
-        self.benchmark_summary.configure(text="Reportes regenerados: 3 archivos")
+        self.benchmark_summary.configure(text="Reportes regenerados: 4 archivos")
         self.append_console("Reportes regenerados: REAL_BENCHMARK.md, "
-                            "SCIENTIFIC_CLOSURE.md, BENCHMARK_METRICS.md", "success")
+                            "SCIENTIFIC_CLOSURE.md, BENCHMARK_METRICS.md, "
+                            "INTEGRATED_BENCHMARK.md", "success")
         self.set_status("Reportes regenerados", "success")
 
     def run(self):

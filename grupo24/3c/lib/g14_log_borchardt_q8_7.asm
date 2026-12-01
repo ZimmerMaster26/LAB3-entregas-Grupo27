@@ -323,28 +323,7 @@ CLB_SAVE_R5     .BLKW #1
 ; SUBRUTINAS MATEMÁTICAS AUXILIARES
 ; =============================================================================
 SHIFT_RIGHT_1               ;Divide en dos al numero dado
-        ST R1, SR1_R1
-        ST R2, SR1_R2           ; Contador    
-
-        AND R2, R2, #0
-        ADD R2, R2, #15
-        AND R1, R1, #0
-
-BUCLE_FOR
-        ADD R1, R1, R1
-        ADD R0, R0, #0
-        BRzp CONTINUA
-        ADD R1, R1, #1
-
-CONTINUA
-        ADD R0, R0, R0
-        ADD R2, R2, #-1
-        BRp BUCLE_FOR
-        
-        ADD R0, R1, #0
-        
-        LD R1, SR1_R1
-        LD R2, SR1_R2
+        SHR R0, R0, #1
         RET
 
 SR1_R1          .BLKW #1

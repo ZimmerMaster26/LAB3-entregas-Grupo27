@@ -78,7 +78,7 @@ main_menu_sk1
 main_menu_swap_node                     ;  
     LD R5 main_menu_state               ;   [R5] nodo = [estado]
     LDR R1 R5 #3                        ;
-    ADD R1 R1 R0                        ;   
+    ADD R1 R1 R0                        ;  
     LDR R5 R1 #0                        ;   nodo = (nodo.next).peek(next_offset)
     ST R5 main_menu_state               ;   [estado] = nodo
     LDR R0 R5 #0                        ;

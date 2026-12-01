@@ -51,19 +51,7 @@ FIND_S_DONE
     NOT R4, R4
     ADD R4, R4, #1
 NORM_RIGHT_OUTER
-    AND R0, R0, #0
-    LD R1, CONST_15
-    ADD R5, R2, #0
-NORM_SR_LOOP
-    ADD R0, R0, R0
-    ADD R5, R5, #0
-    BRzp NORM_SR_SKIP
-    ADD R0, R0, #1
-NORM_SR_SKIP
-    ADD R5, R5, R5
-    ADD R1, R1, #-1
-    BRp NORM_SR_LOOP
-    ADD R2, R0, #0
+    SHR R2, R2, #1
     ADD R4, R4, #-1
     BRp NORM_RIGHT_OUTER
     BRnzp NORM_DONE
@@ -74,23 +62,7 @@ NORM_LEFT
 NORM_DONE
     
     ADD R5, R2, #0
-    LD R4, CONST_8
-IDX_RIGHT_OUTER
-    AND R0, R0, #0
-    LD R1, CONST_15
-    ADD R7, R5, #0
-IDX_SR_LOOP
-    ADD R0, R0, R0
-    ADD R7, R7, #0
-    BRzp IDX_SR_SKIP
-    ADD R0, R0, #1
-IDX_SR_SKIP
-    ADD R7, R7, R7
-    ADD R1, R1, #-1
-    BRp IDX_SR_LOOP
-    ADD R5, R0, #0
-    ADD R4, R4, #-1
-    BRp IDX_RIGHT_OUTER
+    SHR R5, R5, #8
     
     LD R0, MASK_0007
     AND R3, R5, R0
@@ -140,19 +112,7 @@ IDX_SR_SKIP
     NOT R4, R4
     ADD R4, R4, #1
 DENORM_RIGHT_OUTER
-    AND R0, R0, #0
-    LD R1, CONST_15
-    ADD R5, R2, #0
-DENORM_SR_LOOP
-    ADD R0, R0, R0
-    ADD R5, R5, #0
-    BRzp DENORM_SR_SKIP
-    ADD R0, R0, #1
-DENORM_SR_SKIP
-    ADD R5, R5, R5
-    ADD R1, R1, #-1
-    BRp DENORM_SR_LOOP
-    ADD R2, R0, #0
+    SHR R2, R2, #1
     ADD R4, R4, #-1
     BRp DENORM_RIGHT_OUTER
     BRnzp DENORM_DONE

@@ -157,83 +157,61 @@ todec_dec                               ;
     ADD R1 R1 #1                        ;   
     ST R1 todec_cursor_wr               ;   texto = texto + '.'
 
-    AND R0 R0 #0                        ;
-    ST R0 todec_fraccion_h              ;   [fraccion_h] = 0
-    ST R0 todec_fraccion_l              ;   [fraccion_l] = 0
-    
-    ST R0 todec_aux_0                   ;
-    LD R0 todec_frac_expr_h             ;
-    ST R0 todec_aux_1                   ;
-    LD R0 todec_frac_expr_l             ;
-    ST R0 todec_aux_2                   ;   [aux_0, aux_1, aux_2] = [0, 1_000_000_000]
+    LD R5 todec_fraccion                ;   F = fraccion (16 bits)
+    AND R2 R2 #0                        ;   R2 = 1 si F es negativo (unsigned >= 32768)
+    CMP R5 #0                           ;
+    BRP todec_dec_unsigned              ;
+    ADD R2 R2 #1                        ;
+todec_dec_unsigned                      ;
 
-    AND R5 R5 #0                        ;
-    ADD R5 R5 #1                        ;   [R5] mascara = 1
+    LI16 R1 #15258                      ;   1e9 >> 16 = 15258
+    MUL R0 R5 R1                        ;
+    MULH R3 R5 R1                       ;
+    ADD R2 R2 #0                        ;
+    BRZ todec_dec_p1_ok                 ;
+    ADD R3 R3 R1                        ;
+todec_dec_p1_ok                         ;
 
-todec_dec_loop1                         ;
+    LI16 R1 #202                        ;   (1e9 & 0xFFFF) >> 8 = 202
+    MUL R7 R5 R1                        ;
+    MULH R5 R5 R1                       ;
+    ADD R2 R2 #0                        ;
+    BRZ todec_dec_p2_ok                 ;
+    ADD R5 R5 R1                        ;
+todec_dec_p2_ok                         ;
 
-    ADD R5 R5 #0                        ;
-    BRz todec_dec_break1                ;   while mascara:
-    
-    LD R0 todec_fraccion                ;
-    AND R0 R0 R5                        ;
-    BRz todec_dec_continue1             ;       if [fraccion] & mascara:
-
-    LD R0 todec_fraccion_l              ;
-    LD R1 todec_aux_1                   ;
+    SHL R5 R5 #8                        ;
+    SHR R7 R7 #8                        ;
+    OR R7 R5 R7                         ;   R7 = floor(F * 202 / 256)
     AND R2 R2 #0                        ;
-    LD R3 sub_sumover                   ;
-    JSRR R3                             ;
-    ST R0 todec_fraccion_l              ;
-    LD R0 todec_fraccion_h              ;
-    LD R1 todec_aux_0                   ;
-    ADD R0 R0 R1                        ;
-    ADD R0 R0 R2                        ;
-    ST R0 todec_fraccion_h              ;           [fraccion_h, fraccion_l] = [fraccion_h, fraccion_l] + [aux_0, aux_1]
-
-todec_dec_continue1                     ;
-    LD R0 todec_aux_0                   ;
-    ADD R0 R0 R0                        ;
-    LD R1 todec_aux_1                   ;
-    BRzp todec_dec_cont1_sk1            ;
-    ADD R0 R0 #1                        ;
-todec_dec_cont1_sk1                     ;
-    ADD R1 R1 R1                        ;
-    LD R2 todec_aux_2                   ;
-    BRzp todec_dec_cont1_sk2            ;
-    ADD R1 R1 #1                        ;
-todec_dec_cont1_sk2                     ;
-    ADD R2 R2 R2                        ;
-    ST R0 todec_aux_0                   ;
-    ST R1 todec_aux_1                   ;
-    ST R2 todec_aux_2                   ;       [aux_0, aux_1, aux_2] = [aux_0, aux_1, aux_2] << 1
-
-    ADD R5 R5 R5                        ;       mascara = mascara << 1
-    BRnzp todec_dec_loop1               ;       continue
+    ADDC R0 R0 R7                       ;
+    AND R1 R1 #0                        ;
+    ADDC R3 R3 R1                       ;
+    ST R0 todec_fraccion_l              ;   [fraccion_h:l] = floor(F * 1e9 / 65536)
+    ST R3 todec_fraccion_h              ;
 
 todec_dec_break1                        ;
     LEA R5 todec_expr_vec               ;   [R5] expresiones
     AND R4 R4 #0                        ;   [R4] contador = 0
+    LD R0 todec_fraccion_l              ;   [R0:R1] fraccion actual
+    LD R1 todec_fraccion_h              ;
 
 todec_dec_loop2                         ;   while True:
-    LD R0 todec_fraccion_l              ;
-    LDR R1 R5 #1                        ;
+    LDR R3 R5 #1                        ;
     AND R2 R2 #0                        ;
-    LD R3 sub_sumover                   ;
-    JSRR R3                             ;
-    
-    LD R1 todec_fraccion_h              ;
-    ADD R1 R1 R2                        ;
-    LDR R2 R5 #0                        ;
-    ADD R1 R1 R2                        ;       [R1, R0] aux = [fraccion_h, fraccion_l] + [expresiones.peek(0), expresiones.peek(1)]
+    ADDC R3 R0 R3                       ;   candidato bajo = fraccion_l + expr_l
+    LDR R7 R5 #0                        ;
+    ADDC R7 R1 R7                       ;   candidato alto = fraccion_h + expr_h + carry
 
-    BRn todec_dec_append                ;       if [fraccion_h, fraccion_l] - [-expresiones.peek(0), expresiones.peek(1)] >= 0:
-    ST R1 todec_fraccion_h              ;
-    ST R0 todec_fraccion_l              ;           [fraccion_h, fraccion_l] = [R1, R0]
-    ADD R4 R4 #1                        ;           contador = contador + 1
-    BR todec_dec_loop2                  ;           continue
+    BRN todec_dec_append                ;   if candidato < 0: append
+    ADD R0 R3 #0                        ;
+    ADD R1 R7 #0                        ;       fraccion = candidato
+    ADD R4 R4 #1                        ;       contador = contador + 1
+    BR todec_dec_loop2                  ;       continue
     
 todec_dec_append                        ;
+    ST R0 todec_fraccion_l              ;
+    ST R1 todec_fraccion_h              ;
     LD R0 todec_chr_zero                ;
     LD R1 todec_cursor_wr               ;
     ADD R0 R0 R4                        ;

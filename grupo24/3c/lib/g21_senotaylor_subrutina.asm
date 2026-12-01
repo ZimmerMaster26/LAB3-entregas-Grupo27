@@ -260,55 +260,47 @@ AND R5, R5, #0
 ; Multiplicador = 12868
 LD R1, MULTIPLICADOR
 
-BUCLE_MULT
-    ADD R2, R2, #0
-    BRz FIN_MULT
-
-    ADD R4, R4, R1
-    BRn ACARREO
-
-    ADD R2, R2, #-1
-    BRnzp BUCLE_MULT
-
-ACARREO
-    LD R7, BASE32768
-    ADD R4, R4, R7
-    ADD R5, R5, #1
-
-    ADD R2, R2, #-1
-    BRnzp BUCLE_MULT
-
-FIN_MULT
+    MUL R4, R1, R2
+    MULH R5, R1, R2
+    ADD R7, R4, #0
+    SHL R4, R4, #1
+    SHR R4, R4, #1
+    SHR R7, R7, #15
+    SHL R5, R5, #1
+    OR R5, R5, R7
+    AND R2, R2, #0
 
 ; =================================
 ; DIVISION POR 1800
 ; =================================
 
-AND R2, R2, #0
-LD R1, NEG1800
+    LI16 R1, #18
+    DIV R0, R5, R1
+    REM R7, R5, R1
+    LI16 R1, #1820
+    MUL R2, R7, R1
+    SHL R7, R7, #3
+    ADD R7, R7, R4
+    SHR R7, R7, #1
+    LI16 R1, #9
+    DIV R7, R7, R1
+    ADD R2, R2, R7
 
-BUCLE_DIV1800
-    ADD R7, R4, R1
-    BRzp RESTA1800
-
-    ADD R5, R5, #0
-    BRz FIN_DIV1800
-
-    ADD R5, R5, #-1
-
-    LD R0, BASE32768
-    ADD R7, R7, R0
-    ADD R4, R7, #0
-
-    ADD R2, R2, #1
-    BRnzp BUCLE_DIV1800
-
-RESTA1800
-    ADD R4, R7, #0
-    ADD R2, R2, #1
-    BRnzp BUCLE_DIV1800
-
-FIN_DIV1800
+    LI16 R1, #100
+    DIV R7, R0, R1
+    REM R0, R0, R1
+    LI16 R1, #68
+    MUL R1, R0, R1
+    ADD R1, R1, R2
+    SHR R1, R1, #1
+    LI16 R4, #50
+    DIV R1, R1, R4
+    LI16 R4, #327
+    MUL R0, R0, R4
+    ADD R2, R1, R0
+    AND R7, R7, #1
+    SHL R7, R7, #15
+    OR R2, R2, R7
 
 
 ; R2 = angulo en radianes Q3.12
@@ -326,24 +318,15 @@ AND R5, R5, #0
 
 ADD R1, R2, #0
 
-BUCLE_CUADRADO
-    ADD R2, R2, #0
-    BRz FIN_CUADRADO
-
-    ADD R4, R4, R1
-    BRn ACARREO_CUADRADO
-
-    ADD R2, R2, #-1
-    BRnzp BUCLE_CUADRADO
-
-ACARREO_CUADRADO
-    LD R7, BASE32768
-    ADD R4, R4, R7
-    ADD R5, R5, #1
-    ADD R2, R2, #-1
-    BRnzp BUCLE_CUADRADO
-
-FIN_CUADRADO
+    MUL R4, R1, R2
+    MULH R5, R1, R2
+    ADD R7, R4, #0
+    SHL R4, R4, #1
+    SHR R4, R4, #1
+    SHR R7, R7, #15
+    SHL R5, R5, #1
+    OR R5, R5, R7
+    AND R2, R2, #0
 
 
 ; =================================
@@ -353,32 +336,7 @@ FIN_CUADRADO
 AND R2, R2, #0
 LD R1, NEG4096
 
-BUCLE_DIV4096
-
-    ADD R7, R4, R1
-    BRzp RESTA4096
-
-    ; Comprobar si podemos pedir prestado
-    ADD R5, R5, #0
-    BRz FIN_DIV4096
-
-    ; Pedir prestado una unidad de R5
-    ADD R5, R5, #-1
-
-    LD R0, BASE32768
-    ADD R7, R7, R0
-    ADD R4, R7, #0
-
-    ADD R2, R2, #1
-    BRnzp BUCLE_DIV4096
-
-RESTA4096
-
-    ADD R4, R7, #0
-    ADD R2, R2, #1
-    BRnzp BUCLE_DIV4096
-
-FIN_DIV4096
+    JSR DIV_BASE4096
 
 ST R2, CUADRADO_Q12
 
@@ -393,25 +351,15 @@ LD R2, ANGULO_Q12
 AND R4, R4, #0
 AND R5, R5, #0
 
-    BUCLE_CUBO
-    ADD R2, R2, #0
-    BRz FIN_CUBO
-
-    ADD R4, R4, R1
-    BRn ACARREO_CUBO
-
-    ADD R2, R2, #-1
-    BRnzp BUCLE_CUBO
-
-ACARREO_CUBO
-    LD R7, BASE32768
-    ADD R4, R4, R7
-    ADD R5, R5, #1
-
-    ADD R2, R2, #-1
-    BRnzp BUCLE_CUBO
-
-FIN_CUBO
+    MUL R4, R1, R2
+    MULH R5, R1, R2
+    ADD R7, R4, #0
+    SHL R4, R4, #1
+    SHR R4, R4, #1
+    SHR R7, R7, #15
+    SHL R5, R5, #1
+    OR R5, R5, R7
+    AND R2, R2, #0
     ST R4, CUBO_BAJO
     ST R5, CUBO_ALTO
 
@@ -423,45 +371,16 @@ FIN_CUBO
     AND R2, R2, #0
     LD R1, NEG4096
 
-BUCLE_DIV_X3
-    ADD R7, R4, R1
-    BRzp RESTA_DIV_X3
-
-    ADD R5, R5, #0
-    BRz FIN_DIV_X3
-
-    ADD R5, R5, #-1
-    LD R0, BASE32768
-    ADD R7, R7, R0
-    ADD R4, R7, #0
-
-    ADD R2, R2, #1
-    BRnzp BUCLE_DIV_X3
-
-RESTA_DIV_X3
-    ADD R4, R7, #0
-    ADD R2, R2, #1
-    BRnzp BUCLE_DIV_X3
-
-FIN_DIV_X3
+    JSR DIV_BASE4096
     ST R2, CUBO_Q12
 
 ; =================================
 ; CALCULAR T2 = -X3_Q12 / 6
 ; =================================
 
-    LD R1, NEG6
-    AND R2, R2, #0
     LD R4, CUBO_Q12
-
-BUCLE_DIV_T2
-    ADD R4, R4, R1
-    BRn FIN_DIV_T2
-
-    ADD R2, R2, #1
-    BRnzp BUCLE_DIV_T2
-
-FIN_DIV_T2
+    LI16 R1, #6
+    DIV R2, R4, R1
     NOT R2, R2
     ADD R2, R2, #1
     ST R2, T2_Q12
@@ -479,24 +398,15 @@ FIN_DIV_T2
 
     LD R0, BASE32768
 
-BUCLE_QUINTO
-    ADD R2, R2, #0
-    BRz FIN_QUINTO
-
-    ADD R4, R4, R1
-    BRn ACARREO_QUINTO
-
-    ADD R2, R2, #-1
-    BRnzp BUCLE_QUINTO
-
-ACARREO_QUINTO
-    ADD R4, R4, R0
-    ADD R5, R5, #1
-
-    ADD R2, R2, #-1
-    BRnzp BUCLE_QUINTO
-
-FIN_QUINTO
+    MUL R4, R1, R2
+    MULH R5, R1, R2
+    ADD R7, R4, #0
+    SHL R4, R4, #1
+    SHR R4, R4, #1
+    SHR R7, R7, #15
+    SHL R5, R5, #1
+    OR R5, R5, R7
+    AND R2, R2, #0
     ST R4, QUINTA_BAJO
     ST R5, QUINTA_ALTO
 
@@ -516,27 +426,7 @@ FIN_QUINTO
     AND R2, R2, #0
     LD R1, NEG4096
 
-BUCLE_DIV_X5
-    ADD R7, R4, R1
-    BRzp RESTA_DIV_X5
-
-    ADD R5, R5, #0
-    BRz FIN_DIV_X5
-
-    ADD R5, R5, #-1
-    LD R0, BASE32768
-    ADD R7, R7, R0
-    ADD R4, R7, #0
-
-    ADD R2, R2, #1
-    BRnzp BUCLE_DIV_X5
-
-RESTA_DIV_X5
-    ADD R4, R7, #0
-    ADD R2, R2, #1
-    BRnzp BUCLE_DIV_X5
-
-FIN_DIV_X5
+    JSR DIV_BASE4096
     ST R2, QUINTA_Q12
 
 
@@ -547,50 +437,9 @@ FIN_DIV_X5
 
 ; Separar el valor en base 32768
 
-    AND R5, R5, #0
-    ADD R4, R2, #0
-    BRzp INICIO_DIV_T3
-
-; Si R2 es negativo, representa un valor
-; sin signo mayor o igual a 32768
-
-    AND R5, R5, #0
-    ADD R5, R5, #1
-
-    LD R7, BASE32768
-    ADD R4, R4, R7
-
-INICIO_DIV_T3
-
-    AND R2, R2, #0
-    LD R1, NEG120
-
-BUCLE_DIV_T3
-
-    ADD R4, R4, R1
-    BRn PRESTAR_T3
-
-    ADD R2, R2, #1
-    BRnzp BUCLE_DIV_T3
-
-PRESTAR_T3
-
-; Si no hay parte alta, terminó la división
-
-    ADD R5, R5, #0
-    BRz FIN_DIV_T3
-
-; Pedir prestado una unidad de la parte alta
-
-    ADD R5, R5, #-1
-
-    LD R7, BASE32768
-    ADD R4, R4, R7
-
-    ADD R2, R2, #1
-    BRnzp BUCLE_DIV_T3
-
-FIN_DIV_T3
+    SHR R2, R2, #3
+    LI16 R1, #15
+    DIV R2, R2, R1
 
     ST R2, T3_Q12
 
@@ -606,24 +455,15 @@ FIN_DIV_T3
 
     LD R0, BASE32768
 
-BUCLE_T4_MULT
-    ADD R2, R2, #0
-    BRz FIN_T4_MULT
-
-    ADD R4, R4, R1
-    BRn ACARREO_T4
-
-    ADD R2, R2, #-1
-    BRnzp BUCLE_T4_MULT
-
-ACARREO_T4
-    ADD R4, R4, R0
-    ADD R5, R5, #1
-
-    ADD R2, R2, #-1
-    BRnzp BUCLE_T4_MULT
-
-FIN_T4_MULT
+    MUL R4, R1, R2
+    MULH R5, R1, R2
+    ADD R7, R4, #0
+    SHL R4, R4, #1
+    SHR R4, R4, #1
+    SHR R7, R7, #15
+    SHL R5, R5, #1
+    OR R5, R5, R7
+    AND R2, R2, #0
 
 
 ; =================================
@@ -633,43 +473,14 @@ FIN_T4_MULT
     AND R2, R2, #0
     LD R1, NEG4096
 
-BUCLE_DIV4096_T4
-    ADD R7, R4, R1
-    BRzp RESTA4096_T4
-
-    ADD R5, R5, #0
-    BRz FIN_DIV4096_T4
-
-    ADD R5, R5, #-1
-    LD R0, BASE32768
-    ADD R7, R7, R0
-    ADD R4, R7, #0
-
-    ADD R2, R2, #1
-    BRnzp BUCLE_DIV4096_T4
-
-RESTA4096_T4
-    ADD R4, R7, #0
-    ADD R2, R2, #1
-    BRnzp BUCLE_DIV4096_T4
-
-FIN_DIV4096_T4
+    JSR DIV_BASE4096
 
 ; =================================
 ; DIVIDIR POR 42
 ; =================================
 
-    AND R1, R1, #0
-    LD R4, NEG42
-
-BUCLE_DIV42
-    ADD R2, R2, R4
-    BRn FIN_DIV42
-
-    ADD R1, R1, #1
-    BRnzp BUCLE_DIV42
-
-FIN_DIV42
+    LI16 R4, #42
+    DIV R1, R2, R4
 
     ST R1, T4_Q12
 
@@ -717,6 +528,23 @@ FIN_CALCULAR_SENO
 
     RET
 
+
+; =================================
+; DIVISION BASE32768 POR 4096
+; Entrada: R5:R4 = valor (alto:base, bajo)
+; Salida:  R2 = cociente mod 65536
+; =================================
+DIV_BASE4096
+    LI16 R1, #4096
+    DIV R0, R5, R1
+    REM R2, R5, R1
+    DIV R1, R4, R1
+    SHL R2, R2, #3
+    ADD R2, R1, R2
+    AND R0, R0, #1
+    SHL R0, R0, #15
+    OR R2, R2, R0
+    RET
 
 T2_Q12   .FILL #0
 T3_Q12 .FILL #0

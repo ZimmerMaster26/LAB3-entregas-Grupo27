@@ -166,22 +166,13 @@ C8000   .FILL x8000
 ;            ASR1 toma el relleno de X (R3 <- X), o sea desplazamiento aritmetico.
 ;   Salida : R0 = {relleno, X[15:1]}. Destruye R1, R2, R3 (R7 lo fija la JSR).
 ;   (LSR1 del original no se usa en Booth y se omitio.)
-ASR1    ADD  R3, R0, #0
-SHR1    ADD  R1, R0, #0         ; W <- X
-        AND  R2, R2, #0
-        ADD  R2, R2, #1         ; R <- 1 (centinela en bit 0)
-SLAZO   ADD  R2, R2, R2         ; R <- 2R
-        ADD  R1, R1, #0         ; CC <- signo de W (= bit 15)
-        BRzp SNOBIT
-        ADD  R2, R2, #1         ; bit 15 de W era 1
-SNOBIT  ADD  R1, R1, R1         ; W <- 2W
-        ADD  R2, R2, #0         ; CC <- signo de R (= centinela en bit 15?)
-        BRzp SLAZO
+ASR1    ASR  R0, R0, #1         ; desplazamiento aritmetico nativo
+        RET
+SHR1    SHR  R0, R0, #1         ; desplazamiento logico nativo
         ADD  R3, R3, #0         ; CC <- relleno
-        BRn  SFIN               ; relleno=1: el centinela ya es el bit 15
-        LD   R3, C8000
-        ADD  R2, R2, R3         ; relleno=0: borra el centinela
-SFIN    ADD  R0, R2, #0
-        RET                     ; vuelve por R7 (fijado por la JSR interna)
+        BRzp SHR1_FIN
+        LD   R1, C8000
+        OR   R0, R0, R1         ; relleno=1: bit 15 en 1
+SHR1_FIN RET
 
         .END

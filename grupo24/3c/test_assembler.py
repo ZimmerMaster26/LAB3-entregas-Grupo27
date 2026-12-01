@@ -229,6 +229,17 @@ done HALT
         self.assertEqual(br16, (31 << 11) | 0x0C)
         self.assertEqual(memory[0x3002] | (memory[0x3003] << 8), 0x3006)
 
+    def test_addc_extension_encoding(self):
+        assembler, memory = self.assemble_text(""".ORIG x3000
+ADDC R3 R4 R5
+HALT
+.END
+""")
+        first = memory[0x3000] | (memory[0x3001] << 8)
+        payload = memory[0x3002] | (memory[0x3003] << 8)
+        self.assertEqual(first, (31 << 11) | (3 << 8) | 0x0E)
+        self.assertEqual(payload, 4 | (5 << 3))
+
     def test_peephole_fuses_mov_and_shift_into_li16(self):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "test.asm"

@@ -415,36 +415,7 @@ CM_R7    .BLKW #1
 ;  m y r se corren hacia la izquierda sumandose a si mismas
 ; ---------------------------------------------------------------------
 DESP_DER_LOG
-        ST   R1, DDL_R1
-        ST   R2, DDL_R2
-        ST   R3, DDL_R3
-        ST   R4, DDL_R4
-        ST   R5, DDL_R5
-
-        AND  R3, R3, #0         ; res = 0
-        AND  R1, R1, #0
-        ADD  R1, R1, #2         ; m = 2
-        AND  R2, R2, #0
-        ADD  R2, R2, #1         ; r = 1
-        AND  R4, R4, #0
-        ADD  R4, R4, #15        ; k = 15 vueltas
-DDL_LAZO
-        AND  R5, R0, R1         ; x & m
-        BRz  DDL_SIGUE          ; ese bit era 0
-        ADD  R3, R3, R2         ; res = res + r
-DDL_SIGUE
-        ADD  R1, R1, R1         ; m = m + m
-        ADD  R2, R2, R2         ; r = r + r
-        ADD  R4, R4, #-1
-        BRp  DDL_LAZO
-
-        ADD  R0, R3, #0         ; devuelve res
-
-        LD   R1, DDL_R1
-        LD   R2, DDL_R2
-        LD   R3, DDL_R3
-        LD   R4, DDL_R4
-        LD   R5, DDL_R5
+        SHR  R0, R0, #1         ; desplazamiento logico nativo
         RET
 DDL_R1  .BLKW #1
 DDL_R2  .BLKW #1
@@ -456,20 +427,7 @@ DDL_R5  .BLKW #1
 ;  DESP_DER_ARIT : R0 = R0 >> 1, copiando el signo (los negativos siguen negativos)
 ; ---------------------------------------------------------------------
 DESP_DER_ARIT
-        ST   R1, DDA_R1
-        ST   R2, DDA_R2
-        ST   R7, DDA_R7
-
-        ADD  R2, R0, #0         ; se guarda x para ver su signo despues
-        JSR  DESP_DER_LOG       ; R0 = x >> 1 (logico)
-        ADD  R2, R2, #0         ; codigos de condicion segun el signo de x
-        BRzp DDA_FIN            ; x >= 0: listo
-        LD   R1, DDA_BIT15
-        ADD  R0, R0, R1         ; res = res - 32768 (prende el bit 15)
-DDA_FIN
-        LD   R1, DDA_R1
-        LD   R2, DDA_R2
-        LD   R7, DDA_R7
+        ASR  R0, R0, #1         ; desplazamiento aritmetico nativo
         RET
 DDA_BIT15 .FILL x8000
 DDA_R1  .BLKW #1

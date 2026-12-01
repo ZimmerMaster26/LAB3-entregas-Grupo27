@@ -422,6 +422,22 @@ HALT
         self.assertEqual(simulator.registers[5], 0xFFF0)
         self.assertEqual(simulator.instructions, 8)
 
+    def test_addc_extension_accumulates_carry(self):
+        simulator = self.assemble_program(""".ORIG x3000
+LI16 R0 #65535
+LI16 R1 #0
+MOV R2 #1
+ADDC R4 R0 R1
+AND R2 R2 #0
+ADDC R5 R0 R1
+HALT
+.END
+""")
+        simulator.execute()
+        self.assertEqual(simulator.registers[4], 0x0000)
+        self.assertEqual(simulator.registers[5], 0xFFFF)
+        self.assertEqual(simulator.registers[2], 0)
+
     def test_br16_uses_absolute_target(self):
         simulator = self.assemble_program(""".ORIG x3000
 BR16 destino

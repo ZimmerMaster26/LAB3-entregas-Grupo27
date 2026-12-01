@@ -118,7 +118,7 @@ Resultados finales después de la optimización de ISA:
 - Bytes de imagen acumulados: 32798; bytes de codigo acumulados: 17174.
 - Bytes de datos por interfaz: 6; pico maximo de memoria por interfaz: 560.
 - Dos ejecuciones consecutivas del benchmark producen las mismas 292 instrucciones sin arrastre de contadores.
-- Los 51 tests unitarios pasan con `python -m unittest -v test_assembler.py test_simulator.py`.
+- Las pruebas actuales pasan con `python -m unittest -v test_assembler.py test_simulator.py test_integrated.py`.
 - Detalle completo en `REAL_BENCHMARK.md`, `SCIENTIFIC_CLOSURE.md`, `BENCHMARK_METRICS.md` e `ISA_OPTIMIZATION.md`.
 
 La correccion central de codificacion usa `bit[0]=1` como modo RI con `imm7` en `bits[7:1]`; RRR conserva `bits[1:0]=00` salvo el modo compatible de `CMP` de tres operandos, que usa `bit[1]=1`. El opcode 31 se extendió con instrucciones `EXT` de 4 bytes. Esto elimina la ambiguedad por la que un inmediato multiplo de 4 se decodificaba como una instruccion de registro.
